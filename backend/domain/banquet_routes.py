@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 
 from core.access import allow
 from core.db import transaction
-from domain import door_opening, event_book, floor_state, hall_directory, hall_sweeps, roster_editions
+from domain import door_opening, event_book, floor_state, hall_directory, hall_sweeps, roster_editions, table_openings
 from domain.contracts import EditionInput, OpenInput
 
 router = APIRouter(tags=["宴席座次稿与开厅"])
@@ -16,7 +16,8 @@ def docket(code: str, _actor=Depends(allow())):
         event = event_book.event(conn, code)
         return {"banquet": event, "layout": hall_directory.layout(conn, code),
                 "sweeps": hall_sweeps.current(conn, code, event["active_edition"]),
-                "opening": door_opening.status(conn, code)}
+                "opening": door_opening.status(conn, code),
+                "table_openings": table_openings.latest_summaries(conn, code)}
 
 
 @router.get("/banquets/{code}/floor")

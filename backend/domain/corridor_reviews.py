@@ -15,6 +15,8 @@ def submit(conn, code):
 
 def calculate(conn, code):
     plate = card(conn, code)
+    if plate.get("kind") == "table" or plate.get("guest_code") is None:
+        raise DomainError(409, "Table signs are verified by table placement; the text model screens guest cards only")
     event = editable(conn, plate["event"])
     review = next(row for row in for_event(conn, plate["event"], event["active_edition"])
                   if row["guest_code"] == plate["guest_code"])

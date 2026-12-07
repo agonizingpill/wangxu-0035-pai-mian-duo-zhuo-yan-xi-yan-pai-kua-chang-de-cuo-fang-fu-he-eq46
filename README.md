@@ -20,6 +20,56 @@
 
 初始化预置两个厅、复用的座号和八条历史公告。宴席稿与实物操作由 API 录入。
 
+## 逐桌开席（厅-桌-座复合身份）
+
+两厅各两张桌，桌号在厅间重复，桌内座号在同厅不同桌之间也重复，因此座位身份是
+`(hall, table, seat)` 三元组，不能只按“厅 + 座号”核对——同厅另一桌的同号位不能顶替。
+预置布局在青玉厅 `JADE`、松宴厅 `PINE` 下各有 `JIA`（甲桌，座 `01/02/03`）与
+`YI`（乙桌，座 `01/02`），并保留演示用的 `A/B` 桌与 `A-01` 座码。
+
+当班布置复核入口逐桌核对（`GET /banquets/{code}/table-reviews` 一次返回当前稿全部桌，
+或 `GET /banquets/{code}/halls/{hall}/tables/{table}/review?edition=` 单桌）：
+
+- 本桌的**桌牌**（`POST /banquets/{code}/table-placards` 登记，`kind='table'`）必须有
+  最新观察落在同一 `(hall, table)`；
+- 座次稿中本桌每位客人的**宴牌**（`POST /banquets/{code}/placards` +
+  `POST /placards/{code}/sightings`）必须逐人落在同一 `(hall, table, seat)`；
+- 牌在别桌（同厅同座号也算）或别厅，该桌 `complete=false` 并给出
+  `wrong_hall / wrong_table / wrong_seat` 原因；现场位于本桌但归属别桌/别厅的牌列在
+  `strays`，只提示错放，不替代本桌牌面。
+
+核对齐全后由 admin 逐桌签发开席单：
+
+```sh
+curl -X POST "$API/banquets/DY-EVENING/halls/JADE/tables/JIA/opening" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"edition":1,"order_ref":"OPEN-JADE-JIA-V1"}'
+```
+
+- 开席单 `table_openings` 冻结所据座次稿（`edition`、`source_ref`、该桌名单与
+  `roster_sha256`）和当时摆位（相关牌面最新位置、桌内在场牌、`placement_sha256` 与
+  单调 `placement_watermark`，完整内容在 `snapshot`）。
+- 按厅桌回查：`GET /banquets/{code}/halls/{hall}/tables/{table}/opening`
+  （返回最新单 `opening` 与历史 `orders`）；事件级清单 `GET /banquets/{code}/openings`；
+  按单号 `GET /banquets/{code}/table-openings/{id}`。
+- 每张单的 `valid` 在读取时按当前状态推导：`active_edition` 变化返回
+  `edition_changed`；该桌牌面出现新观察或位置变化返回 `placement_changed`。
+  稿或摆位一变，旧单即不能再当开席凭据，需重新核对并签新单；旧单保留可回查。
+- 同一桌在同一稿、同一摆位状态下重试（同 `order_ref` 或换 ref）只返回原单
+  （`200 {"created": false}`），不重复开单；状态唯一索引与并发兜底保证一桌同时至多一张
+  有效单。
+- 临近开席导入晚到换桌稿（`POST /banquets/{code}/roster-editions`，带
+  `previous_edition` 乐观版本）后，旧单全部自动失效；客人座位条按原稿发出时，新稿复核
+  会以 `wrong_seat` 拦住签开，直到按新稿重新录摆位。
+- 路径别名：`.../tables/{table}/check|verify`、`.../open`、
+  `/banquets/{code}/tables/{hall}/{table}/review|opening`、
+  `/banquets/{code}/tables/{table}/opening?hall=`、集合式
+  `POST /banquets/{code}/table-openings`（body 含 `hall/table`）。
+  桌与座的录入支持 `table` / `table_code` / `table_name`（桌号或中文桌名）字段。
+- 新桌布局可由 operator/admin 用 `POST /banquets/{code}/tables` 登记
+  `{hall, table, table_name?, seats[]}`；既有 `A-01` 式“厅+座”旧契约与厅巡查、
+  事件级 `/opening` 开厅流程保持可用。
+
 ## 运行
 
 ```sh
@@ -31,10 +81,11 @@ docker compose exec -T backend python -m scripts.seed_demo
 
 地址用 `docker compose port gateway 80` 查，访问 `GET /health` 和 `GET /openapi.json`。 `POST /auth/login` 收 `username`、`password`；后续请求带 Bearer Token。默认账号 `admin`、`operator`、`viewer`，密码分别为 `admin-wangxu-demo`、`operator-wangxu-demo`、`viewer-wangxu-demo`。
 
-- `GET /banquets/DY-EVENING` 查看厅布置、巡查及开放状态。
-- `POST /banquets/DY-EVENING/roster-editions` 录座次稿并携带其期望原版本。
-- 值班员走 `/banquets/{code}/placards`、`/placards/{code}/sightings` 和 `/placards/{code}/hall-reviews` 写牌和提交文本复核。
-- `GET /banquets/{code}/floor` 对比现状与当前稿，`POST /banquets/{code}/halls/{hall}/sweeps` 各自巡查，管理员用 `/banquets/{code}/opening` 签发。
+- `GET /banquets/DY-EVENING` 查看厅布置、巡查、事件开放状态与各桌最新开席单。
+- `POST /banquets/DY-EVENING/roster-editions` 录座次稿并携带其期望原版本（座次可带 `table`/`table_code`/`table_name`）。
+- 值班员走 `/banquets/{code}/placards`、`/placards/{code}/sightings` 和 `/placards/{code}/hall-reviews` 写牌和提交文本复核；桌牌用 `/banquets/{code}/table-placards`，新桌座点用 `/banquets/{code}/tables`。
+- `GET /banquets/{code}/floor` 对比现状与当前稿，`POST /banquets/{code}/halls/{hall}/sweeps` 各自巡查，管理员用 `/banquets/{code}/opening` 签发整厅开放。
+- 逐桌流程：`GET /banquets/{code}/table-reviews`（或 `.../tables/{table}/review`）核对，管理员 `POST .../tables/{table}/opening` 逐桌签开，`GET .../tables/{table}/opening` 按厅桌回查开席单及其失效状态。
 
 | 组件 | 用途 |
 |---|---|

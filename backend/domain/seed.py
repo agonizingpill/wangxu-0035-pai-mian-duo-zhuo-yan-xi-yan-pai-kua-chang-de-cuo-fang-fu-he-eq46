@@ -15,6 +15,15 @@ HISTORICAL_ANNOUNCEMENTS = {
     ),
 }
 
+# 每个厅两张桌；桌号 A/B 与甲/乙在两厅重复，桌内座号 01.. 也跨桌重复。
+# (table_code, table_name, seats)
+TABLE_LAYOUT = (
+    ("A", "前排 A 桌", ("A-01", "A-02")),
+    ("B", "侧厅 B 桌", ("B-01",)),
+    ("JIA", "甲桌", ("01", "02", "03")),
+    ("YI", "乙桌", ("01", "02")),
+)
+
 
 def seed(conn):
     conn.execute(
@@ -30,16 +39,24 @@ def seed(conn):
         """
     )
     with conn.cursor() as cursor:
-        for hall, examples in HISTORICAL_ANNOUNCEMENTS.items():
+        for hall in ("JADE", "PINE"):
+            spots = [
+                (hall, seat, table_name, table_code)
+                for table_code, table_name, seats in TABLE_LAYOUT
+                for seat in seats
+            ]
             cursor.executemany(
                 """
-                INSERT INTO seat_spots(hall,seat,table_name) VALUES (%s,%s,%s) ON CONFLICT(hall,seat) DO NOTHING
-                """, [(hall, seat, "前排 A 桌" if seat.startswith("A") else "侧厅 B 桌")
-                      for seat in ("A-01", "A-02", "B-01")],
+                INSERT INTO seat_spots(hall,seat,table_name,table_code)
+                VALUES (%s,%s,%s,%s)
+                ON CONFLICT (hall,table_code,seat) DO NOTHING
+                """,
+                spots,
             )
             cursor.executemany(
                 """
                 INSERT INTO announcement_examples(reference,hall,dispatch_text)
                 VALUES (%s,%s,%s) ON CONFLICT(reference) DO NOTHING
-                """, [(f"{hall}-NOTE-{idx}", hall, text) for idx, text in enumerate(examples, 1)],
+                """, [(f"{hall}-NOTE-{idx}", hall, text)
+                      for idx, text in enumerate(HISTORICAL_ANNOUNCEMENTS[hall], 1)],
             )
